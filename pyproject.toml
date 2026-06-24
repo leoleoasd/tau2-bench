@@ -33,6 +33,21 @@ dependencies = [
     "requests>=2.31.0",
     "numpy>=1.24.0",
     "httpx>=0.24.0",
+    "ray[default]>=2.55.1",
+    # --- sglang inference stack (pinned to CUDA 12.9 / cu129 wheels) ---
+    # sglang 0.5.13 hard-pins the cu13 variants of torch/flashinfer/cutlass and
+    # openai==2.6.1. We elevate the CUDA-sensitive packages to direct deps so the
+    # cu129 sources below take effect (uv only lowers sources for direct deps),
+    # and override the cu13 pins in [tool.uv].
+    "sglang==0.5.13",
+    "torch==2.11.0",
+    "torchvision",
+    "torchaudio==2.11.0",
+    "torchao==0.17.0",
+    "sglang-kernel==0.4.3",
+    "sgl-deep-gemm==0.1.2",
+    "flashinfer-python[cu12]==0.6.12",
+    "boto3>=1.42.28",
 ]
 
 [project.optional-dependencies]
@@ -101,3 +116,45 @@ ignore = ["E501", "F541"]
 [tool.ruff]
 line-length = 88
 exclude = ["*.ipynb"]
+
+# ---------------------------------------------------------------------------
+# uv configuration for the sglang CUDA-12 (cu129) inference stack.
+# ---------------------------------------------------------------------------
+[tool.uv]
+# flash-attn-4 ships pre-release wheels (4.0.0b9); sglang 0.5.13 requires it.
+prerelease = "allow"
+# cu129 wheels are linux/x86_64 only — don't try to resolve for macOS.
+environments = ["sys_platform == 'linux'"]
+override-dependencies = [
+    # litellm>=1.80.15 wants openai>=2.8.0, but sglang hard-pins openai==2.6.1.
+    # Force 2.6.1 globally so both resolve (litellm tolerates 2.6.x at runtime).
+    "openai==2.6.1",
+    # sglang pins cuda-python>=13.0, which drags in the CUDA-13 bindings.
+    # Pin the 12.9 bindings to stay on CUDA 12 (matches the cu129 torch build).
+    "cuda-python==12.9.0",
+    # Strip the [cu13] extra sglang/flashinfer request so we get the base
+    # (CUDA-12-compatible) cutlass DSL instead of the CUDA-13 MLIR bindings.
+    "nvidia-cutlass-dsl==4.5.2",
+    # sglang requests flashinfer-python[cu13]==0.6.12; force the cu12 extra.
+    "flashinfer-python[cu12]==0.6.12",
+]
+
+[tool.uv.sources]
+# torch family + torchao: pull the cu129 builds from the PyTorch index
+# (the PyPI defaults are now CUDA-13 builds).
+torch = [{ index = "pytorch-cu129" }]
+torchvision = [{ index = "pytorch-cu129" }]
+torchaudio = [{ index = "pytorch-cu129" }]
+torchao = [{ index = "pytorch-cu129" }]
+# PyPI sglang-kernel / sgl-deep-gemm are CUDA-13 builds; pin the sgl-project
+# cu129 release wheels (== sglang 0.5.13's 0.4.3 / 0.1.2 pins) by direct URL.
+# NB: the sglang docs index (docs.sglang.ai/whl/cu129) lists the x86_64
+# sglang-kernel wheel twice — bad-hash-first — so uv verifies against the wrong
+# hash and `uv sync` fails. Pinning the single release asset avoids that.
+sglang-kernel = { url = "https://github.com/sgl-project/whl/releases/download/v0.4.3/sglang_kernel-0.4.3+cu129-cp310-abi3-manylinux2014_x86_64.whl" }
+sgl-deep-gemm = { url = "https://github.com/sgl-project/whl/releases/download/v0.1.2/sgl_deep_gemm-0.1.2+cu129-py3-none-manylinux2014_x86_64.whl" }
+
+[[tool.uv.index]]
+explicit = true
+name = "pytorch-cu129"
+url = "https://download.pytorch.org/whl/cu129"
